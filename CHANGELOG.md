@@ -6,6 +6,12 @@ How to cut a release: [RELEASING.md](RELEASING.md).
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-02
+
+### Fixed
+
+- **Game times were an hour off after daylight saving ended.** The local time zone was captured once at startup as a fixed UTC offset, so a helper started during daylight time kept showing times an hour late (for example 2:00 instead of 1:00) until restarted. It now uses the system's real time zone (or `TZ`), which follows DST changes.
+
 ## [1.0.1] - 2026-10-28
 
 ### Fixed
@@ -37,6 +43,7 @@ The first public release.
 - `GET /glance` and `POST /glance/launch`: Orbit's game line and weather, and starting a game through Sports Remote.
 - Keeps `homewatch.sh` running on the TV: Home goes to Orbit, a lost HDMI picture goes back to the launcher, and Spotify opening itself (Alexa, Spotify Connect) goes to Orbit's idle mode.
 
-[Unreleased]: https://github.com/jwizenfeld04/Orbit-Helper/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/jwizenfeld04/Orbit-Helper/compare/v1.0.2...HEAD
+[1.0.2]: https://github.com/jwizenfeld04/Orbit-Helper/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/jwizenfeld04/Orbit-Helper/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/jwizenfeld04/Orbit-Helper/releases/tag/v1.0.0
