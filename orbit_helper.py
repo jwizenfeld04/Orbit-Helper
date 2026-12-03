@@ -143,7 +143,21 @@ def switch(port: str) -> bool:
 SR_URL = setting("SPORTS_REMOTE_URL", "http://127.0.0.1:8787")
 SR_PIN = ENV.get("SPORTS_REMOTE_PIN")
 # "Tonight" / "Today" and the day names follow this machine's time zone (TZ=… in the service environment to override).
-LOCAL_TZ = ZoneInfo(setting("TZ")) if setting("TZ") else datetime.now().astimezone().tzinfo
+def _local_tz():
+    # A real zone (not datetime.now().astimezone().tzinfo, which freezes today's UTC offset and goes stale across DST).
+    name = setting("TZ")
+    if not name:
+        try:
+            name = open("/etc/timezone").read().strip()
+        except OSError:
+            name = os.path.realpath("/etc/localtime").split("zoneinfo/")[-1]
+    try:
+        return ZoneInfo(name)
+    except Exception:
+        return datetime.now().astimezone().tzinfo
+
+
+LOCAL_TZ = _local_tz()
 LEAGUE_ORDER = {"nfl": 0, "mlb": 1, "nhl": 2, "nba": 3}
 BIG_NETS = {"abc", "cbs", "fox", "nbc", "espn", "tnt", "tbs", "prime", "netflix", "peacock", "apple", "youtube"}
 # Local teams ("league:ABBR", comma-separated) used only when Sports Remote doesn't report the household's market.
