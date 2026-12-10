@@ -2,12 +2,13 @@
 """Does for the Orbit launcher what a Fire TV app isn't allowed to do, over ADB from a home server.
 
 Fire OS only lets Amazon-signed apps (or ADB) switch inputs or take over the Home button, so Orbit's HDMI
-tiles POST here and this sends the trusted key over ADB. It also keeps homewatch.sh running on the TV.
+tiles POST here and this sends the trusted key over ADB. It also keeps homewatch.sh running on each TV.
 
-Routes (requests are accepted only from TV_IP):
-  POST /hdmi/<1-4>     switch input (wakes the PS4 first if it's on PS4_HDMI)
+One helper serves every TV listed in TV_IP (comma-separated). Each request acts on the TV that sent it.
+Routes (requests are accepted only from those TVs):
+  POST /hdmi/<1-4>     switch that TV's input (wakes the PS4 first if it's on PS4_HDMI of PS4_TV)
   GET  /glance         the one game the Orbit home screen should show (via Sports Remote)
-  POST /glance/launch  {"gameId": ...} — open that game on the TV (via Sports Remote)
+  POST /glance/launch  {"gameId": ...} — open that game on that TV (via Sports Remote)
 """
 import http.server
 import json
@@ -30,8 +31,12 @@ ROUTE = re.compile(r"^/hdmi/([1-4])$")
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
 
-def adb(*args, timeout=5):
-    return subprocess.run(["adb", "-s", SERIAL, *args], capture_output=True, text=True, timeout=timeout)
+def adb(tv, *args, timeout=5):
+    return subprocess.run(["adb", "-s", f"{tv}:5555", *args], capture_output=True, text=True, timeout=timeout)
+
+
+def adb_connect(tv):
+    subprocess.run(["adb", "connect", f"{tv}:5555"], capture_output=True, text=True, timeout=5)
 
 
 def load_env(path):
@@ -56,15 +61,15 @@ def setting(key, default=None):
     return os.environ.get(key) or ENV.get(key) or default
 
 
-# The TV this helper controls and the only client it answers. Required: set TV_IP in .env.
-TV_IP = setting("TV_IP")
-if not TV_IP:
-    raise SystemExit("TV_IP is not set: add TV_IP=<the TV's IP> to .env (see .env.example)")
-SERIAL = f"{TV_IP}:5555"
-BIND = setting("BIND", "0.0.0.0")  # an address of this machine to listen on; requests from anyone but the TV are refused anyway
+# The TVs this helper controls and the only clients it answers. Required: TV_IP in .env, comma-separated for several.
+TVS = [t.strip() for t in (setting("TV_IP") or "").split(",") if t.strip()]
+if not TVS:
+    raise SystemExit("TV_IP is not set: add TV_IP=<the TV's IP> to .env (several: TV_IP=<ip1>,<ip2>; see .env.example)")
+BIND = setting("BIND", "0.0.0.0")  # an address of this machine to listen on; requests from anyone but the TVs are refused anyway
 PS4_HOST = ENV.get("PS4_HOST")
 PS4_CREDENTIAL = ENV.get("PS4_CREDENTIAL")  # from Remote Play pairing (pyremoteplay format_regist_key)
 PS4_HDMI = setting("PS4_HDMI", "3")  # the HDMI port the PS4 is on: woken before switching to it
+PS4_TV = setting("PS4_TV", TVS[0])  # the TV the PS4 is plugged into (default: the first TV)
 DDP_PORT = 987
 
 
@@ -111,9 +116,9 @@ def _wake_ps4_until_on(timeout=25.0):
     logging.warning("PS4 did not report 'on' within %.0fs", timeout)
 
 
-def wake_console(port: str):
+def wake_console(tv: str, port: str):
     """Runs in the background so the HDMI switch isn't delayed."""
-    if port == PS4_HDMI and PS4_HOST and PS4_CREDENTIAL:
+    if tv == PS4_TV and port == PS4_HDMI and PS4_HOST and PS4_CREDENTIAL:
         def run():
             state = ps4_status()
             logging.info("PS4 was %s", state or "unreachable (Wi-Fi dozing)")
@@ -122,17 +127,17 @@ def wake_console(port: str):
         threading.Thread(target=run, daemon=True).start()
 
 
-def switch(port: str) -> bool:
+def switch(tv: str, port: str) -> bool:
     key = f"KEYCODE_TV_INPUT_HDMI_{port}"
     for attempt in (1, 2):
         try:
-            r = adb("shell", "input", "keyevent", key)
+            r = adb(tv, "shell", "input", "keyevent", key)
             if r.returncode == 0:
                 return True
-            logging.warning("adb failed (attempt %d): %s", attempt, r.stderr.strip())
+            logging.warning("adb %s failed (attempt %d): %s", tv, attempt, r.stderr.strip())
         except subprocess.TimeoutExpired:
-            logging.warning("adb timed out (attempt %d)", attempt)
-        subprocess.run(["adb", "connect", SERIAL], capture_output=True, text=True, timeout=5)
+            logging.warning("adb %s timed out (attempt %d)", tv, attempt)
+        adb_connect(tv)
     return False
 
 
@@ -333,13 +338,33 @@ def glance(leagues):
         return {"game": None, "also": None, "error": "bad_data"}
 
 
-def launch_game(game_id):
+def _sr_tv_id(tv):
+    """Sports Remote's id for the TV at this address, or None (Sports Remote then uses its default TV)."""
+    data = _sr["glance"]
+    if data is None or time.time() - _sr["at"] >= 300:
+        status, fresh = _sr_request("GET", "/api/bootstrap")
+        if status == 200 and isinstance(fresh, dict) and fresh.get("authed"):
+            _sr["glance"], _sr["at"] = fresh, time.time()
+            data = fresh
+    for t in ((data or {}).get("household") or {}).get("tvs") or []:
+        if t.get("host") == tv:
+            return t.get("id")
+    return None
+
+
+def launch_game(tv, game_id):
     if not SR_PIN or not re.match(r"^[a-z]{2,5}:[0-9A-Za-z_-]{1,40}$", game_id or ""):
         return False, "bad request"
-    status, data = _sr_request("POST", "/api/launch", {"gameId": game_id})
+    body = {"gameId": game_id}
+    tv_id = _sr_tv_id(tv)
+    if tv_id:
+        body["tv"] = tv_id
+    elif len(TVS) > 1:
+        logging.warning("%s isn't a TV in Sports Remote; launching on its default TV", tv)
+    status, data = _sr_request("POST", "/api/launch", body)
     ok = status == 200 and isinstance(data, dict) and data.get("ok") is not False and data.get("outcome") != "failed"
     msg = (data or {}).get("message") or (data or {}).get("error") or str(status)
-    logging.info("launch %s -> %s (%s)", game_id, "ok" if ok else "failed", msg)
+    logging.info("launch %s on %s -> %s (%s)", game_id, tv_id or "default TV", "ok" if ok else "failed", msg)
     return ok, msg
 
 
@@ -360,8 +385,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
-        if self.client_address[0] != TV_IP:
-            logging.warning("rejected request from %s", self.client_address[0])
+        tv = self.client_address[0]
+        if tv not in TVS:
+            logging.warning("rejected request from %s", tv)
             return self._reply(403, b"forbidden\n")
         if self.path == "/glance/launch":
             try:
@@ -369,18 +395,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 game_id = json.loads(self.rfile.read(n) or b"{}").get("gameId")
             except (ValueError, AttributeError):
                 return self._json(400, {"ok": False, "message": "bad request"})
-            ok, msg = launch_game(game_id)
+            ok, msg = launch_game(tv, game_id)
             return self._json(200 if ok else 502, {"ok": ok, "message": msg})
         m = ROUTE.match(self.path)
         if not m:
             return self._reply(404, b"not found\n")
-        wake_console(m.group(1))
-        ok = switch(m.group(1))
-        logging.info("HDMI %s -> %s", m.group(1), "ok" if ok else "FAILED")
+        wake_console(tv, m.group(1))
+        ok = switch(tv, m.group(1))
+        logging.info("%s HDMI %s -> %s", tv, m.group(1), "ok" if ok else "FAILED")
         self._reply(200 if ok else 502, b"ok\n" if ok else b"adb failed\n")
 
     def do_GET(self):
-        if self.client_address[0] != TV_IP:
+        if self.client_address[0] not in TVS:
             return self._reply(403, b"forbidden\n")
         url = urllib.parse.urlsplit(self.path)
         if url.path == "/glance":
@@ -398,24 +424,31 @@ HOMEWATCH_TV = "/data/local/tmp/homewatch.sh"
 HOMEWATCH = setting("HOMEWATCH", "1") != "0"  # HOMEWATCH=0: don't push the Fire TV watcher (Android TV / Google TV)
 
 
-def keep_homewatch_running():
-    """Restart the on-TV Home-button watcher (homewatch.sh) after a TV reboot or ADB reconnect."""
+# TVs that don't need homewatch (Android TV / Google TV, where Orbit owns Home itself): comma-separated IPs.
+NO_HOMEWATCH = {t.strip() for t in (setting("NO_HOMEWATCH", "") or "").split(",") if t.strip()}
+
+
+def keep_homewatch_running(tv):
+    """Restart the on-TV Home-button watcher (homewatch.sh) after a TV reboot or ADB reconnect. One thread per TV,
+    so a TV that's off or unreachable doesn't hold up the others."""
     while True:
         try:
-            if adb("shell", "pgrep", "-f", "[h]omewatch.sh").returncode != 0:
-                subprocess.run(["adb", "connect", SERIAL], capture_output=True, text=True, timeout=5)
-                if adb("shell", "pgrep", "-f", "[h]omewatch.sh").returncode != 0:
-                    adb("push", HOMEWATCH_LOCAL, HOMEWATCH_TV, timeout=15)
-                    adb("shell", "chmod", "755", HOMEWATCH_TV)
-                    adb("shell", f"nohup {HOMEWATCH_TV} >/dev/null 2>&1 &")
-                    logging.info("started homewatch on the TV")
+            if adb(tv, "shell", "pgrep", "-f", "[h]omewatch.sh").returncode != 0:
+                adb_connect(tv)
+                if adb(tv, "shell", "pgrep", "-f", "[h]omewatch.sh").returncode != 0:
+                    adb(tv, "push", HOMEWATCH_LOCAL, HOMEWATCH_TV, timeout=15)
+                    adb(tv, "shell", "chmod", "755", HOMEWATCH_TV)
+                    adb(tv, "shell", f"nohup {HOMEWATCH_TV} >/dev/null 2>&1 &")
+                    logging.info("started homewatch on %s", tv)
         except (subprocess.TimeoutExpired, OSError) as e:
-            logging.warning("homewatch check failed: %s", e)
+            logging.warning("homewatch check on %s failed: %s", tv, e)
         time.sleep(30)
 
 
 if __name__ == "__main__":
     if HOMEWATCH:
-        threading.Thread(target=keep_homewatch_running, daemon=True).start()
-    logging.info("listening on %s:%d, accepting only %s", BIND, PORT, TV_IP)
+        for tv in TVS:
+            if tv not in NO_HOMEWATCH:
+                threading.Thread(target=keep_homewatch_running, args=(tv,), daemon=True).start()
+    logging.info("listening on %s:%d, accepting only %s", BIND, PORT, ", ".join(TVS))
     http.server.ThreadingHTTPServer((BIND, PORT), Handler).serve_forever()

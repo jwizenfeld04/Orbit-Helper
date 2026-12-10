@@ -22,7 +22,6 @@ It's one stdlib Python file plus one shell script, with no dependencies beyond P
 - **Turn the TV on or off, or change the volume.** That's CEC, which the TV does itself.
 - **Wake a Nintendo Switch or Xbox.** There's no network wake for them; only the PS4 is woken.
 - **Hide Amazon's home screen completely.** It flashes for a moment before Orbit comes back.
-- **Control more than one TV.** Run a second copy, with its own `.env` and port, for a second TV.
 - **Work while the server is down.** The HDMI tiles show "Couldn't switch to …" and Home stays on Amazon's screen until the server is back.
 
 ## Install
@@ -39,23 +38,25 @@ sudo loginctl enable-linger "$USER"        # keep it running when you're logged 
 
 The service file expects the clone at `~/Orbit-Helper`; edit `ExecStart` if it's elsewhere. Then, in Orbit, set Settings → "Home server (game line)" to `<server-ip>:8788`.
 
-**Firewall:** allow the TV to reach port 8788 on the server, e.g. `sudo ufw allow from <tv-ip> to any port 8788 proto tcp`. For PS4 wake, also allow its replies, which come from a random port: `sudo ufw allow from <ps4-ip> proto udp`.
+**Firewall:** allow each TV to reach port 8788 on the server, e.g. `sudo ufw allow from <tv-ip> to any port 8788 proto tcp`. For PS4 wake, also allow its replies, which come from a random port: `sudo ufw allow from <ps4-ip> proto udp`.
 
-Check it: `journalctl --user -u orbit-helper -f` should say `listening on …, accepting only <tv-ip>`, and within 30 s that it started homewatch on the TV.
+Check it: `journalctl --user -u orbit-helper -f` should say `listening on …, accepting only <tv-ip>`, and within 30 s that it started homewatch on each TV.
 
 ## Configuration (`.env`)
 
 | Key | | |
 |---|---|---|
-| `TV_IP` | required | The TV. The helper controls it over ADB and refuses every other client. |
+| `TV_IP` | required | The TV, or several comma-separated (`192.168.0.20,192.168.0.21`). The helper controls them over ADB and refuses every other client. Each request acts on the TV that sent it: its own HDMI input, and its own game launch (matched to the Sports Remote TV with the same address; otherwise Sports Remote's default TV). |
 | `BIND`, `PORT` | optional | Address and port to listen on. Default `0.0.0.0:8788`. |
 | `SPORTS_REMOTE_URL` | optional | Sports Remote's address. Default `http://127.0.0.1:8787`. |
 | `SPORTS_REMOTE_PIN` | optional | Sports Remote's household PIN, if it uses one. The helper signs in with it, so the PIN never goes to the TV. |
 | `LOCAL_TEAMS` | optional | Local teams as `league:ABBR`, comma-separated (e.g. `nfl:NYG,mlb:NYM`). Only used when Sports Remote doesn't report your market. |
 | `TZ` | optional | Time zone for "Tonight" / "Today" on the game line. Default: this machine's. |
 | `PS4_HDMI` | optional | The HDMI port the PS4 is on. Default `3`. |
+| `PS4_TV` | optional | The TV the PS4 is plugged into. Default: the first `TV_IP`. Only that TV's HDMI tile wakes the PS4. |
 | `PS4_HOST`, `PS4_CREDENTIAL` | optional | The PS4's IP and its Remote Play credential, for wake-up. Leave empty if you have no PS4. |
-| `HOMEWATCH` | optional | `0` skips pushing `homewatch.sh` to the TV (Android TV / Google TV, where Orbit owns Home itself). Default `1`. |
+| `HOMEWATCH` | optional | `0` skips pushing `homewatch.sh` to every TV (Android TV / Google TV, where Orbit owns Home itself). Default `1`. |
+| `NO_HOMEWATCH` | optional | Skip `homewatch.sh` on just these TVs (comma-separated IPs), e.g. a Google TV alongside a Fire TV. |
 
 `.env` is gitignored; keep it at mode 600.
 
@@ -65,7 +66,7 @@ Check it: `journalctl --user -u orbit-helper -f` should say `listening on …, a
 
 ## API
 
-Requests are only accepted from `TV_IP`.
+Requests are only accepted from the TVs in `TV_IP`, and act on the TV that sent them.
 
 | Route | |
 |---|---|
