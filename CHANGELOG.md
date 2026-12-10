@@ -6,6 +6,12 @@ How to cut a release: [RELEASING.md](RELEASING.md).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-09
+
+### Added
+
+- **Several TVs from one helper.** `TV_IP` takes a comma-separated list. Each TV's HDMI tiles switch that TV, its game line launches on that TV (matched to the Sports Remote TV with the same address), and homewatch runs on each one independently, so a TV that's off doesn't hold up the others. `PS4_TV` says which TV the PS4 is plugged into (default: the first), and `NO_HOMEWATCH` skips homewatch on single TVs. A single `TV_IP` works exactly as before.
+
 ## [1.0.2] - 2026-12-02
 
 ### Fixed
@@ -43,7 +49,8 @@ The first public release.
 - `GET /glance` and `POST /glance/launch`: Orbit's game line and weather, and starting a game through Sports Remote.
 - Keeps `homewatch.sh` running on the TV: Home goes to Orbit, a lost HDMI picture goes back to the launcher, and Spotify opening itself (Alexa, Spotify Connect) goes to Orbit's idle mode.
 
-[Unreleased]: https://github.com/jwizenfeld04/Orbit-Helper/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/jwizenfeld04/Orbit-Helper/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/jwizenfeld04/Orbit-Helper/compare/v1.0.2...v1.1.0
 [1.0.2]: https://github.com/jwizenfeld04/Orbit-Helper/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/jwizenfeld04/Orbit-Helper/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/jwizenfeld04/Orbit-Helper/releases/tag/v1.0.0
